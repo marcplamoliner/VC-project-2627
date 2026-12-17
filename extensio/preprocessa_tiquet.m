@@ -1,6 +1,6 @@
 function res = preprocessa_tiquet(im, opc)
 %PREPROCESSA_TIQUET  Segmenta, alinea, corregeix la il·luminació i binaritza
-%   un tiquet, i en llegeix el text amb OCR. res = preprocessa_tiquet(im, opc)
+%   un tiquet. res = preprocessa_tiquet(im, opc)
 
     if nargin < 2
         opc = struct();
@@ -82,6 +82,10 @@ function res = preprocessa_tiquet(im, opc)
     elseif any(vores > 0.5)
         avisos{end+1} = 'La màscara toca una vora de la imatge';
     end
+    if opc.imatgeSencera
+        senseFons = true;
+        avisos{end+1} = 'Imatge sencera: sense retall ni gir';
+    end
     if senseFons
         mPetita = true(size(mPetita));
     end
@@ -100,7 +104,7 @@ function res = preprocessa_tiquet(im, opc)
     bwVores(:, [1:3, end-2:end]) = false;
 
     gir = 0;
-    if any(bwVores(:))
+    if any(bwVores(:)) && ~opc.imatgeSencera
         [Hh, theta, ~] = hough(bwVores, 'Theta', -90:opc.resolucioGir:90 - opc.resolucioGir);
         P = houghpeaks(Hh, opc.picsGir, 'Threshold', 0.3 * max(Hh(:)));
         angles = theta(P(:, 2));
@@ -162,59 +166,7 @@ function res = preprocessa_tiquet(im, opc)
 
     [tiquet, textClar, rTopHat] = topHat(tiquet, mascaraTiquet, opc);
 
-    %% 5. OCR i gir de 180°
-
-    capgirat = false;
-    lecturaSencera = false;
-    puntsOCR = [NaN NaN];
-    lectura = textBuit();
-
-    if opc.executarOCR
-        imOCR = imcomplement(textClar);    % negatiu (P3): text negre
-        lectura = executaOCR(imOCR, opc);
-
-        if ~lectura.disponible
-            avisos{end+1} = ['OCR no disponible (' lectura.error '): ' ...
-                'no es comprova el gir de 180°'];
-        elseif opc.comprova180
-            text180 = executaOCR(rot90(imOCR, 2), opc);
-            puntsOCR = [puntuaOCR(lectura), puntuaOCR(text180)];
-
-            if puntsOCR(2) > opc.margeGir180 * puntsOCR(1) && puntsOCR(2) > 0
-                capgirat = true;
-                [Ht, Wt] = size(tiquet);
-                G = [-1 0 Wt + 1; 0 -1 Ht + 1; 0 0 1];   % gir de 180°
-                M = G * M;
-                tiquet = rot90(tiquet, 2);
-                textClar = rot90(textClar, 2);
-                mascaraTiquet = rot90(mascaraTiquet, 2);
-                lectura = text180;
-                avisos{end+1} = 'Tiquet capgirat: s''ha girat 180°';
-            end
-        end
-
-        % Segmentació dubtosa: si el tiquet gairebé no té text llegible,
-        % es llegeix la imatge sencera i es queda la millor lectura.
-        if lectura.disponible && ~senseFons && ...
-                puntuaOCR(lectura) < opc.puntsMinOCR
-            mascaraSencera = true(size(gris));
-            [grisNet, textSencer, ~] = topHat(gris, mascaraSencera, opc);
-            lecturaS = executaOCR(imcomplement(textSencer), opc);
-            if puntuaOCR(lecturaS) > puntuaOCR(lectura)
-                lectura = lecturaS;
-                tiquet = grisNet;
-                textClar = textSencer;
-                mascaraTiquet = mascaraSencera;
-                M = eye(3);
-                lecturaSencera = true;
-                capgirat = false;
-                avisos{end+1} = ['Poc text al tiquet retallat: s''ha ' ...
-                    'llegit la imatge sencera'];
-            end
-        end
-    end
-
-    %% 6. Binarització (P11)
+    %% 5. Binarització (P11)
 
     % Otsu sobre el top-hat, com als grans d'arròs (P11). El contrast ja
     % s'ha estirat a topHat: les taques molt clares del fons no pugen el
@@ -238,7 +190,6 @@ function res = preprocessa_tiquet(im, opc)
     res.textClar      = textClar;
     res.textGlobal    = textGlobal;
     res.textBlocs     = textBlocs;
-    res.text          = lectura;
 
     % Transformació de la imatge original al tiquet. Amb
     % transformPointsForward (P19) s'hi poden portar les anotacions.
@@ -251,9 +202,6 @@ function res = preprocessa_tiquet(im, opc)
     res.info.gir            = gir;
     res.info.perspectiva    = perspectiva;
     res.info.cantonades     = cantonades;
-    res.info.capgirat       = capgirat;
-    res.info.lecturaSencera = lecturaSencera;
-    res.info.puntsOCR       = puntsOCR;
     res.info.radiTopHat     = rTopHat;
     res.info.llindarGlobal  = llindarGlobal;
     res.info.midaBloc       = opc.midaBloc;
@@ -278,6 +226,8 @@ end
 
 function d = opcionsPerDefecte()
     d.midaTreball     = 1600;   % costat llarg màxim de la imatge de treball
+    d.imatgeSencera   = false;  % true: no es retalla ni es gira (l'extensió
+                                % ho fa servir quan el retall llegeix poc)
 
     % Segmentació del paper
     d.midaSegmentacio = 800;    % costat llarg de la imatge reduïda (px)
@@ -303,14 +253,6 @@ function d = opcionsPerDefecte()
 
     % Il·luminació (top-hat)
     d.fraccioTopHat   = 1/60;   % radi del disc respecte de l'amplada
-
-    % OCR i gir de 180°
-    d.executarOCR     = true;
-    d.comprova180     = true;
-    d.ampladaOCR      = 1200;   % s'amplia el tiquet fins a aquesta amplada
-    d.idiomaOCR       = '';     % '' = model per defecte de ocr
-    d.margeGir180     = 1.2;    % la puntuació girada ha de ser un 20% més alta
-    d.puntsMinOCR     = 5;      % per sota: es llegeix la imatge sencera
 
     % Binarització per blocs (P11, valors del 27/11)
     d.midaBloc        = 20;     % px
@@ -495,68 +437,6 @@ function [tiquet, textClar, r] = topHat(tiquet, mascaraTiquet, opc)
             textClar = imadjust(textClar, limits, [0 1]);
         end
     end
-end
-
-
-%% ------------------------------------------------------------------------
-%% OCR
-
-function t = textBuit()
-    t = struct('paraules', {cell(0, 1)}, 'caixes', zeros(0, 4), ...
-        'confiances', zeros(0, 1), 'disponible', false, 'error', '');
-end
-
-function t = executaOCR(I, opc)
-    % Llegeix el text i retorna les caixes en coordenades del tiquet, amb
-    % origen 0 i [x0 y0 x1 y1], el mateix format que les anotacions.
-    t = textBuit();
-
-    f = max(1, opc.ampladaOCR / size(I, 2));
-    Iocr = im2uint8(I);
-    if f > 1
-        Iocr = imresize(Iocr, f);
-    end
-
-    try
-        if isempty(opc.idiomaOCR)
-            r = ocr(Iocr);
-        else
-            r = ocr(Iocr, 'Language', opc.idiomaOCR);
-        end
-    catch ME
-        t.error = ME.message;
-        return;
-    end
-
-    t.disponible = true;
-    paraules = r.Words;
-    if isempty(paraules)
-        return;
-    end
-    caixesOCR = double(r.WordBoundingBoxes);          % [x y w h], origen 1
-    confiances = double(r.WordConfidences);
-
-    valides = ~cellfun(@(p) isempty(strtrim(p)), paraules);
-    paraules = paraules(valides);
-    caixesOCR = caixesOCR(valides, :);
-    confiances = confiances(valides);
-
-    t.paraules = paraules(:);
-    t.caixes = [caixesOCR(:, 1) - 1, caixesOCR(:, 2) - 1, ...
-                caixesOCR(:, 1) - 1 + caixesOCR(:, 3), ...
-                caixesOCR(:, 2) - 1 + caixesOCR(:, 4)] / f;
-    t.confiances = confiances(:);
-end
-
-function p = puntuaOCR(t)
-    % Suma de confiances de les paraules amb almenys tres lletres o xifres.
-    % El text capgirat dona paraules estranyes amb confiança baixa.
-    if ~t.disponible || isempty(t.paraules)
-        p = 0;
-        return;
-    end
-    nAlfa = cellfun(@(s) sum(isstrprop(s, 'alphanum')), t.paraules);
-    p = sum(t.confiances(nAlfa >= 3));
 end
 
 

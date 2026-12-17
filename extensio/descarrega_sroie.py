@@ -35,7 +35,8 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--n", type=int, default=20)
     parser.add_argument("--split", default="train", choices=["train", "test"])
-    parser.add_argument("--sortida", type=Path, default=Path("dataset_anotat"))
+    parser.add_argument("--sortida", type=Path,
+                        default=Path(__file__).resolve().parent / "dataset_anotat")
     args = parser.parse_args()
     descarrega(args.n, args.split, args.sortida)
 

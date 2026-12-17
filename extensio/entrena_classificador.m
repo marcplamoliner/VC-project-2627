@@ -5,16 +5,20 @@
 
 clear; close all;
 
+% Carpeta d'aquest script (on es desen les dades i el model).
+dirExtensio = fileparts(mfilename('fullpath'));
+
 %% 0. Configuració
 
-carpeta  = 'dataset_anotat';      % imatges + JSON de SROIE
+carpeta  = fullfile(dirExtensio, 'dataset_anotat');   % imatges + JSON de SROIE
 fontText = 'ocr';                 % 'ocr' (com a pipeline) o 'anotacions'
 nCaracteristiques = 20;           % les més significatives segons MRMR
 K = 5;                            % veïns del kNN
 nPlecs = 5;                       % validació creuada per imatges
-fitxerSortida = 'classificador.mat';
+fitxerSortida = fullfile(dirExtensio, 'classificador.mat');
 
 opcions = struct();               % opcions de preprocessa_tiquet
+opcionsOCR = struct();            % opcions de llegeix_text
 
 %% 1. Patrons: característiques + etiqueta (com a la P16)
 
@@ -42,7 +46,11 @@ for k = 1:numel(fitxers)
     fprintf('[%d/%d] %s\n', k, numel(fitxers), nom);
 
     [parAnot, caixesAnot, entitats] = llegeix_anotacio(fullfile(carpeta, fitxers(k).name));
-    res = preprocessa_tiquet(imread(rutaImatge), opcions);
+    im = imread(rutaImatge);
+    res = preprocessa_tiquet(im, opcions);
+    if strcmp(fontText, 'ocr')
+        res = llegeix_text(res, im, opcionsOCR, opcions);
+    end
     linies = detecta_linies(res);
     if isempty(linies)
         continue;
@@ -72,7 +80,8 @@ classes = categorical(etiquetes);
 fprintf('\n%d línies de %d imatges\n', numel(classes), numel(unique(imatgeMostra)));
 disp(countcats(classes)');
 disp(categories(classes)');
-save('patrons_linies.mat', 'patrons', 'etiquetes', 'imatgeMostra', 'noms');
+save(fullfile(dirExtensio, 'patrons_linies.mat'), 'patrons', 'etiquetes', ...
+    'imatgeMostra', 'noms');
 
 %% 2. Anàlisi de significància (MRMR, P16)
 
